@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Laser Arena</title>
+<style>
+*{box-sizing:border-box;user-select:none;-webkit-user-select:none}
+body{margin:0;height:100dvh;overflow:hidden;background:#111;color:#fff;font:16px system-ui;touch-action:none;text-shadow:0 1px 3px #000}
+video{position:fixed;inset:0;width:100%;height:100%;object-fit:cover}
+button,input,select{font:inherit;padding:12px 18px;border-radius:12px;border:1px solid #fff8;background:#000a;color:#fff}
+.p{position:fixed}#menu{inset:0;display:flex;flex-wrap:wrap;gap:8px;place-content:center;align-items:center;background:#111d;z-index:2}
+#msg{width:100%;text-align:center}
+#top{top:10px;left:16px;right:16px;display:flex;justify-content:space-between}
+#cross{left:50%;top:50%;translate:-50% -50%;font-size:34px}
+#fire{left:24px;bottom:20px;width:110px;height:110px;border-radius:50%;background:#c22b}
+#reload{right:24px;bottom:20px}#side{left:24px;top:28%;display:grid;gap:8px}
+#flash{inset:0;pointer-events:none;background:#f003;opacity:0}
+[hidden]{display:none!important}
+</style>
+<video id="video" playsinline muted></video>
+<div id="flash" class="p"></div>
+<div id="top" class="p"><span id="me"></span><b id="time"></b><span id="foe"></span></div>
+<div id="cross" class="p">+</div>
+<div id="side" class="p"><button id="nade">Граната</button>
+<select id="weapon"><option value="pistol">Пистолет</option><option value="rifle">Автомат</option><option value="shotgun">Дробовик</option><option value="sniper">Снайперка</option></select></div>
+<button id="fire" class="p">ОГОНЬ</button><button id="reload" class="p">Перезарядка</button>
+<div id="menu" class="p">
+<div id="msg">Поверните телефон горизонтально</div>
+<input id="nick" placeholder="Ваш ник" maxlength="12"><button id="create">Создать игру</button>
+<input id="code" placeholder="Код" inputmode="numeric" maxlength="6" size="7"><button id="join">Войти</button>
+<button id="ready" hidden>Готов</button>
+</div>
+<script type="module">
+import { detect } from './markers.js';
+import { checkHit } from './aim.js';
+const $ = id => document.getElementById(id);
+const canvas = document.createElement('canvas');
+const ctx = canvas.getContext('2d', { willReadFrequently: true });
+let ws, myId, seen = null, pending, playing = false;
+const send = m => ws?.readyState === 1 && ws.send(JSON.stringify(m));
+const say = t => $('msg').textContent = t;
+
+function look() {
+  const v = $('video'), screen = { width: innerWidth, height: innerHeight };
+  if (v.videoWidth) {
+    canvas.width = 160; canvas.height = Math.round(160 * screen.height / screen.width);
+    const k = Math.max(screen.width / v.videoWidth, screen.height / v.videoHeight);   // как object-fit: cover
+    const w = screen.width / k, h = screen.height / k;
+    ctx.drawImage(v, (v.videoWidth - w) / 2, (v.videoHeight - h) / 2, w, h, 0, 0, canvas.width, canvas.height);
+    const rgba = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+    const rgb = new Uint8Array(canvas.width * canvas.height * 3);
+    for (let i = 0; i < rgb.length / 3; i++) rgb.set(rgba.subarray(i * 4, i * 4 + 3), i * 3);
+    seen = detect(rgb, canvas, screen, Date.now());
+    const zone = checkHit(seen, screen, Date.now());
+    $('cross').style.color = zone === 'head' ? '#4f4' : zone === 'body' ? '#f4a' : '#fff';
+  }
+  setTimeout(look, 60);
+}
+
+function show(players) {
+  for (const p of players) {
+    if (p.id === myId) {
+      $('me').textContent = `❤ ${p.hp}  патроны ${p.reloading ? '…' : p.ammo}  гранаты ${p.grenades}`;
+    } else $('foe').textContent = `${p.nickname}: ${p.hp}${p.connected ? '' : ' (нет связи)'}`;
+  }
+}
+
+function connect() {
+  ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/ws');
+  ws.onopen = () => { send({ type: 'auth', token: sessionStorage.token }); if (pending) send(pending); pending = null; };
+  ws.onclose = () => playing && setTimeout(connect, 1000);
+  ws.onmessage = e => {
+    const m = JSON.parse(e.data);
+    if (m.type === 'auth_ok') myId = m.userId;
+    if (m.type === 'error') say(m.message);
+    if (m.type === 'room_update') {
+      show(m.players); say(`Код комнаты: ${m.code}. Игроков: ${m.players.length}/2`);
+      for (const id of ['nick', 'create', 'code', 'join']) $(id).hidden = true;
+      $('ready').hidden = false;
+    }
+    if (m.type === 'countdown') say('Старт через 3 секунды…');
+    if (m.type === 'match_start') { playing = true; $('menu').hidden = true; }
+    if (m.type === 'state') { playing = true; $('menu').hidden = true; show(m.players); $('time').textContent = m.timeLeft; }
+    if (m.type === 'hit') {
+      if (m.to === myId) { $('flash').style.opacity = 1; navigator.vibrate?.(150); setTimeout(() => $('flash').style.opacity = 0, 200); }
+      else navigator.vibrate?.(40);
+    }
+    if (m.type === 'match_end') {
+      playing = false; $('menu').hidden = false; $('ready').hidden = true;
+      say(m.winnerId === null ? 'Ничья' : m.winnerId === myId ? 'Победа!' : 'Поражение');
+      $('create').hidden = false; $('create').textContent = 'Ещё раз';
+      $('create').onclick = () => location.reload();
+    }
+  };
+}
+
+async function enter(message) {
+  const nick = $('nick').value.trim();
+  if (!nick) return say('Введите ник');
+  try {
+    $('video').srcObject = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: 1280 } });
+    await $('video').play();
+  } catch { return say('Нет доступа к камере. Нужен адрес https и разрешение.'); }
+  document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.('landscape')).catch(() => {});
+  navigator.wakeLock?.request('screen').catch(() => {});
+  sessionStorage.token = `${nick}#${Math.random().toString(36).slice(2, 8)}`;
+  look();
+  pending = message; connect();
+}
+
+$('create').onclick = () => enter({ type: 'create_room' });
+$('join').onclick = () => enter({ type: 'join_room', code: $('code').value.trim() });
+$('ready').onclick = () => send({ type: 'ready' });
+$('reload').onpointerdown = () => send({ type: 'reload' });
+$('weapon').onchange = () => send({ type: 'switch_weapon', weaponId: $('weapon').value });
+$('fire').onpointerdown = () =>
+  send({ type: 'shot', seq: Date.now(), zone: checkHit(seen, { width: innerWidth, height: innerHeight }, Date.now()) });
+$('nade').onpointerdown = () => {
+  const seq = Date.now();
+  send({ type: 'grenade_throw', seq });
+  setTimeout(() => {   // взрыв: метка должна быть в пределах 25% ширины от центра
+    const near = r => r && Math.hypot(r.x + r.width / 2 - innerWidth / 2, r.y + r.height / 2 - innerHeight / 2) <= innerWidth / 4;
+    send({ type: 'grenade_result', seq, hit: !!seen && Date.now() - seen.ts <= 200 && !!(near(seen.head) || near(seen.body)) });
+  }, 2000);
+};
+</script>
+</html>

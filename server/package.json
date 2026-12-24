@@ -1,0 +1,19 @@
+{
+ "name": "laser-arena-server",
+ "private": true,
+ "type": "module",
+ "scripts": {
+  "start": "tsx src/index.ts",
+  "test": "tsx --test src/match.test.ts",
+  "typecheck": "tsc --noEmit"
+ },
+ "dependencies": {
+  "ws": "^8.23.4",
+  "tsx": "^4.23.16"
+ },
+ "devDependencies": {
+  "@types/node": "^26.6.12",
+  "@types/ws": "^8.18.2",
+  "typescript": "^7.1.2"
+ }
+}

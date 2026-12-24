@@ -1,0 +1,1 @@
+{"name":"laser-arena","private":true,"scripts":{"postinstall":"npm --prefix server ci","start":"npm --prefix server start"}}
